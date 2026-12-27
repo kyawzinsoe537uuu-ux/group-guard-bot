@@ -11,6 +11,7 @@ from telebot import types
 BOT_TOKEN = "9236036251:AAFUlZgn3-KPXzD8K2B1MtcmcB8aaGtvt8M"
 OWNER_ID = 6796826787
 DATA_FILE = "bot_data.json"
+START_IMAGE_FILE = "start_logo.jpg"  # စစ်သားကြီး BOT ပုံကို ဒီဖိုင်နာမည်နဲ့ bot.py ဘေးမှာ ထည့်ထားပါ
 # ==========================================
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
@@ -212,6 +213,15 @@ def send_custom_welcome(chat_id, member_name, group_title):
         bot.send_message(chat_id, final_text, reply_markup=markup, disable_web_page_preview=False)
 
 
+def get_start_caption(user_name):
+    safe_name = user_name or "User"
+    return (
+        f"🛡️ မင်္ဂလာပါ! <b>{safe_name}</b>\n\n"
+        "Group ထဲမှာ 18+၊ Link၊ နဲ့ Spam Bot တွေကို ကာကွယ်ပေးပြီး "
+        "စာ / ပုံ / Link တွေနဲ့ Welcome ကြိုဆိုပေးမည့် Bot ဖြစ်ပါသည်။ "
+        "Bot အသုံးပြုနည်းနဲ့ အလုပ်လုပ်ပုံကို အောက်ပါခလုပ်များကို နှိပ်ပြီး ကြည့်နိုင်ပါသည်။"
+    )
+
 def get_usage_text():
     return (
         "📖 <b>Bot အသုံးပြုနည်း</b>\n\n"
@@ -238,7 +248,7 @@ def get_how_it_works_text():
     )
 
 
-# --- Start Menu (ခလုပ်များဖြင့်သာ ဖော်ပြခြင်း) ---
+# --- Start Menu ---
 def build_start_markup(user_id):
     bot_username = bot.get_me().username
     kb = types.InlineKeyboardMarkup(row_width=1)
@@ -254,15 +264,36 @@ def build_start_markup(user_id):
         kb.add(types.InlineKeyboardButton("👑 Owner Panel (သီးသန့်)", callback_data="owner_panel"))
     return kb
 
+def send_start_menu(chat_id, user_id, user_name):
+    caption = get_start_caption(user_name)
+    markup = build_start_markup(user_id)
+    if START_IMAGE_FILE and os.path.exists(START_IMAGE_FILE):
+        try:
+            with open(START_IMAGE_FILE, "rb") as photo:
+                bot.send_photo(chat_id, photo, caption=caption, reply_markup=markup)
+            return
+        except Exception:
+            pass
+    bot.send_message(chat_id, caption, reply_markup=markup)
+
+def edit_menu_view(call, text, markup):
+    msg = call.message
+    if getattr(msg, "photo", None):
+        try:
+            bot.edit_message_caption(text, msg.chat.id, msg.message_id, reply_markup=markup)
+            return
+        except Exception:
+            pass
+    try:
+        bot.edit_message_text(text, msg.chat.id, msg.message_id, reply_markup=markup)
+    except Exception:
+        pass
+
 @bot.message_handler(commands=["start"])
 def cmd_start(message):
     if message.chat.type == "private":
         track_user(message.from_user.id)
-        txt = (
-            "🛡️ <b>မင်္ဂလာပါ!</b>\n\n"
-            "အောက်ပါ ခလုပ်များကို နှိပ်၍ အသုံးပြုနိုင်ပါသည် —"
-        )
-        bot.send_message(message.chat.id, txt, reply_markup=build_start_markup(message.from_user.id))
+        send_start_menu(message.chat.id, message.from_user.id, message.from_user.first_name)
     else:
         track_group(message.chat)
         bot.reply_to(message, "✅ Bot အလုပ်လုပ်နေပါပြီ။ Group ထဲတွင် <b>Admin</b> ပေးထားပါ။")
@@ -469,27 +500,20 @@ def on_left_member(message):
 @bot.callback_query_handler(func=lambda call: True)
 def on_callback(call):
     uid = call.from_user.id
+    user_name = call.from_user.first_name or "User"
 
     if call.data == "menu_back":
-        txt = (
-            "🛡️ <b>မင်္ဂလာပါ!</b>\n\n"
-            "အောက်ပါ ခလုပ်များကို နှိပ်၍ အသုံးပြုနိုင်ပါသည် —"
-        )
-        bot.edit_message_text(
-            txt,
-            call.message.chat.id, call.message.message_id,
-            reply_markup=build_start_markup(uid)
-        )
+        edit_menu_view(call, get_start_caption(user_name), build_start_markup(uid))
         return
 
     if call.data == "menu_usage":
         kb = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🔙 နောက်သို့", callback_data="menu_back"))
-        bot.edit_message_text(get_usage_text(), call.message.chat.id, call.message.message_id, reply_markup=kb)
+        edit_menu_view(call, get_usage_text(), kb)
         return
 
     if call.data == "menu_how":
         kb = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🔙 နောက်သို့", callback_data="menu_back"))
-        bot.edit_message_text(get_how_it_works_text(), call.message.chat.id, call.message.message_id, reply_markup=kb)
+        edit_menu_view(call, get_how_it_works_text(), kb)
         return
 
     if uid != OWNER_ID:
@@ -509,7 +533,7 @@ def on_callback(call):
             f"• Users: <b>{len(data['users'])}</b>\n"
             f"• Groups: <b>{len(data['groups'])}</b>"
         )
-        bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb)
+        edit_menu_view(call, txt, kb)
 
     elif call.data == "owner_groups":
         groups = data.get("groups", {})
@@ -521,14 +545,15 @@ def on_callback(call):
                 lines.append(f"{i}. <b>{info.get('title')}</b>\n   🔗 {info.get('link')}\n   🆔 <code>{gid}</code>")
             txt = "\n".join(lines)[:4000]
         kb = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🔙 Owner Panel", callback_data="owner_panel"))
-        bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb, disable_web_page_preview=True)
+        edit_menu_view(call, txt, kb)
 
     elif call.data == "owner_broadcast":
         broadcast_state[uid] = True
         kb = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("❌ ပယ်ဖျက်မည်", callback_data="owner_panel"))
-        bot.edit_message_text(
+        edit_menu_view(
+            call,
             "📢 <b>Broadcast Mode</b>\n\nပို့လိုသော <b>စာ / ပုံ / Forward Message</b> ကို ပို့လိုက်ပါ။",
-            call.message.chat.id, call.message.message_id, reply_markup=kb
+            kb
         )
 
 
