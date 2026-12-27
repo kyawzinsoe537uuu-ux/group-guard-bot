@@ -20,6 +20,12 @@ BAD_WORDS_18 = [
     "စောက်", "လီး", "ဖာ", "လိုး", "ညစ်ညမ်း", "အပြာကား", "အပြာ", "18plus"
 ]
 
+AD_WORDS = [
+    "dm လာပါ", "dm မှာ", "အရောင်း", "အဝယ်", "ကော်မရှင်", "ရှယ်ယာ",
+    "လောင်းကစား", "slot", "casino", "1xbet", "promo", "promotion",
+    "discount", "ဝယ်ယူရန်", "ဆက်သွယ်ရန်", "အမြတ်"
+]
+
 broadcast_state = {}
 flood_tracker = {}  # "chat_id:user_id": [timestamps]
 
@@ -122,6 +128,12 @@ def contains_18_plus(text):
     low = text.lower()
     return any(w in low for w in BAD_WORDS_18)
 
+def contains_ad(text):
+    if not text:
+        return False
+    low = text.lower()
+    return any(w in low for w in AD_WORDS)
+
 def is_forwarded(message):
     return bool(
         getattr(message, "forward_from", None)
@@ -176,7 +188,7 @@ def send_custom_welcome(chat_id, member_name, group_title):
     else:
         raw_text = (
             "👋 မင်္ဂလာပါ <b>{name}</b>! <b>{group}</b> မှ နွေးထွေးစွာ ကြိုဆိုပါတယ်။\n"
-            "📌 Link များနှင့် 18+ စာများ မပို့ရပါ။"
+            "📌 Link များ၊ ကြော်ငြာများနှင့် 18+ စာများ မပို့ရပါ။"
         )
         photo_id = None
 
@@ -198,6 +210,32 @@ def send_custom_welcome(chat_id, member_name, group_title):
 
     if final_text:
         bot.send_message(chat_id, final_text, reply_markup=markup, disable_web_page_preview=False)
+
+
+def get_usage_text():
+    return (
+        "📖 <b>Bot အသုံးပြုနည်း</b>\n\n"
+        "1️⃣ <b>Add me to Group</b> နှိပ်ပြီး Group ထဲထည့်ကာ <b>Admin</b> ပေးပါ "
+        "(Delete messages, Restrict members, Invite via link)။\n"
+        "2️⃣ <code>/setwelcome</code> ဖြင့် စာ / ပုံ / Link / Button များဖြင့် Welcome ပြင်ပါ။\n"
+        "3️⃣ <code>/setrules</code> နဲ့ စည်းကမ်းသတ်မှတ်ပြီး <code>/rules</code> နဲ့ ကြည့်ပါ။\n"
+        "4️⃣ <code>/antiforward on|off</code> နဲ့ <code>/goodbye on|off</code> ချိန်ပါ။\n"
+        "5️⃣ Member Message ကို Reply လုပ်ပြီး <code>/mute [မိနစ်]</code>, <code>/unmute</code>, "
+        "<code>/ban</code>, <code>/unwarn</code>, <code>/del</code> သုံးပါ။\n"
+        "6️⃣ Owner အနေဖြင့် 👑 <b>Owner Panel</b> မှ Group စာရင်း (Name + Link) နှင့် "
+        "Broadcast (စာ / ပုံ / Forward) ပို့နိုင်ပါသည်။"
+    )
+
+def get_how_it_works_text():
+    return (
+        "⚙️ <b>Bot အလုပ်လုပ်ပုံ</b>\n\n"
+        "• <b>18+ စာများ:</b> ချက်ချင်းဖျက်ပြီး ၃ ကြိမ် သတိပေးမည်၊ ၃ ကြိမ်ပြည့်ရင် ၁ နာရီ Mute လုပ်မည်။\n"
+        "• <b>Link / ကြော်ငြာများ:</b> Link / @username / ကြော်ငြာစကားလုံးများကို ချက်ချင်းဖျက်ပြီး သတိပေးစာ ပြမည်။\n"
+        "• <b>Flood:</b> ၅ စက္ကန့်အတွင်း စာ ၅ ကြောင်းဆက်တိုက်ပို့ရင် ၁၀ မိနစ် Mute လုပ်မည်။\n"
+        "• <b>အခြား Bot များ:</b> Admin ဖြစ်နေလျှင်ပင် Group ထဲ စာဝင်လာပါက ဖျက်ပေးမည်။\n"
+        "• <b>Forward & Log:</b> <code>/antiforward on</code> ဖွင့်ထားရင် Forward စာများကို ဖျက်ပြီး "
+        "ဖြစ်စဉ်များကို Owner ထံ Log ပို့ပေးမည်။"
+    )
 
 
 # --- Start Menu ---
@@ -222,8 +260,11 @@ def cmd_start(message):
         track_user(message.from_user.id)
         txt = (
             "🛡️ <b>မင်္ဂလာပါ!</b>\n\n"
-            "Group ထဲမှာ 18+၊ Link၊ Flood နဲ့ Spam Bot တွေကို ကာကွယ်ပေးပြီး "
-            "စာ / ပုံ / Link တွေနဲ့ Welcome ကြိုဆိုပေးမည့် Bot ဖြစ်ပါသည်။"
+            "Group ထဲမှာ 18+၊ Link၊ ကြော်ငြာ၊ Flood နဲ့ Spam Bot တွေကို ကာကွယ်ပေးပြီး "
+            "စာ / ပုံ / Link တွေနဲ့ Welcome ကြိုဆိုပေးမည့် Bot ဖြစ်ပါသည်။\n\n"
+            + get_usage_text()
+            + "\n\n"
+            + get_how_it_works_text()
         )
         bot.send_message(message.chat.id, txt, reply_markup=build_start_markup(message.from_user.id))
     else:
@@ -434,37 +475,26 @@ def on_callback(call):
     uid = call.from_user.id
 
     if call.data == "menu_back":
+        txt = (
+            "🛡️ <b>မင်္ဂလာပါ!</b>\n\n"
+            "Group ထဲမှာ 18+၊ Link၊ ကြော်ငြာ၊ Flood နဲ့ Spam Bot တွေကို ကာကွယ်ပေးပြီး "
+            "စာ / ပုံ / Link တွေနဲ့ Welcome ကြိုဆိုပေးမည့် Bot ဖြစ်ပါသည်။"
+        )
         bot.edit_message_text(
-            "🛡️ <b>မင်္ဂလာပါ!</b>\nအောက်က ခလုပ်များမှ ရွေးချယ်ပါ:",
+            txt,
             call.message.chat.id, call.message.message_id,
             reply_markup=build_start_markup(uid)
         )
         return
 
     if call.data == "menu_usage":
-        txt = (
-            "📖 <b>Bot အသုံးပြုနည်း</b>\n\n"
-            "1️⃣ <b>Add me to Group</b> နှိပ်ပြီး Group ထဲထည့်ပြီး <b>Admin</b> ပေးပါ။\n"
-            "2️⃣ <code>/setwelcome</code> ဖြင့် စာ / ပုံ / Link များဖြင့် Welcome ပြင်ပါ။\n"
-            "3️⃣ <code>/setrules</code> နဲ့ စည်းကမ်းသတ်မှတ်ပြီး <code>/rules</code> နဲ့ ကြည့်ပါ။\n"
-            "4️⃣ <code>/antiforward on|off</code> နဲ့ <code>/goodbye on|off</code> ချိန်ပါ။\n"
-            "5️⃣ Reply လုပ်ပြီး <code>/mute</code>, <code>/unmute</code>, <code>/ban</code>, <code>/unwarn</code>, <code>/del</code> သုံးပါ။"
-        )
         kb = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🔙 နောက်သို့", callback_data="menu_back"))
-        bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb)
+        bot.edit_message_text(get_usage_text(), call.message.chat.id, call.message.message_id, reply_markup=kb)
         return
 
     if call.data == "menu_how":
-        txt = (
-            "⚙️ <b>Bot အလုပ်လုပ်ပုံ</b>\n\n"
-            "• <b>18+ စာများ:</b> ဖျက်ပြီး ၃ ကြိမ် သတိပေးမည်၊ ၃ ကြိမ်ပြည့်ရင် ၁ နာရီ Mute လုပ်မည်။\n"
-            "• <b>Link များ:</b> ဖျက်ပြီး သတိပေးစာ ပြပေးမည်။\n"
-            "• <b>Flood:</b> ၅ စက္ကန့်အတွင်း စာ ၅ ကြောင်းဆက်တိုက်ပို့ရင် ၁၀ မိနစ် Mute လုပ်မည်။\n"
-            "• <b>အခြား Bot များ:</b> Group ထဲ အခြား Bot မှ စာဝင်လာပါက ဖျက်ပေးမည်။\n"
-            "• <b>Forward:</b> <code>/antiforward on</code> ဖွင့်ထားရင် Forward စာများကို ဖျက်ပေးမည်။"
-        )
         kb = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🔙 နောက်သို့", callback_data="menu_back"))
-        bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb)
+        bot.edit_message_text(get_how_it_works_text(), call.message.chat.id, call.message.message_id, reply_markup=kb)
         return
 
     if uid != OWNER_ID:
@@ -541,7 +571,7 @@ def on_group_msg(message):
     track_group(message.chat)
     cfg = get_group_settings(message.chat.id)
 
-    # 1. အခြား Bot မှ ပို့သော စာကို ဖျက်မည်
+    # 1. အခြား Bot မှ ပို့သော စာကို ဖျက်မည် (Admin ဖြစ်နေလည်း ဖျက်မည်)
     if message.from_user.is_bot and message.from_user.id != bot.get_me().id:
         try:
             bot.delete_message(message.chat.id, message.message_id)
@@ -616,7 +646,21 @@ def on_group_msg(message):
         notify_owner(f"Link ဖျက်: {mention} (<code>{uid}</code>) in <b>{group_name}</b>\nစာ: <code>{text[:120]}</code>")
         return
 
-    # 5. Anti-Flood (၅ စက္ကန့်အတွင်း စာ ၅ ကြောင်း ဆက်တိုက်ပို့ရင် ၁၀ မိနစ် Mute)
+    # 5. Link မပါဘဲ ကြော်ငြာစကားလုံး ပါနေလျှင် -> စာဖျက် + သတိပေးစာပြ
+    if contains_ad(text):
+        try:
+            bot.delete_message(message.chat.id, message.message_id)
+        except Exception:
+            pass
+
+        bot.send_message(
+            message.chat.id,
+            f"📢🚫 {mention} — Group ထဲတွင် ကြော်ငြာ / Promo စာများ တင်ခွင့်မရှိပါ။ စာကို ဖျက်လိုက်ပါပြီ။"
+        )
+        notify_owner(f"Ad ဖျက်: {mention} (<code>{uid}</code>) in <b>{group_name}</b>\nစာ: <code>{text[:120]}</code>")
+        return
+
+    # 6. Anti-Flood (၅ စက္ကန့်အတွင်း စာ ၅ ကြောင်း ဆက်တိုက်ပို့ရင် ၁၀ မိနစ် Mute)
     fkey = f"{message.chat.id}:{uid}"
     now = time.time()
     recent = [t for t in flood_tracker.get(fkey, []) if now - t <= 5]
