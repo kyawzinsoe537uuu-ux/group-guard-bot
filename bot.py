@@ -29,6 +29,7 @@ AD_WORDS = [
 
 broadcast_state = {}
 flood_tracker = {}  # "chat_id:user_id": [timestamps]
+all_call_cooldown = {}  # "chat_id": last_timestamp
 
 # --- Flask Keep-Alive for Render Web Service ---
 app = Flask(__name__)
@@ -47,6 +48,7 @@ def load_data():
     default = {
         "users": [],
         "groups": {},
+        "group_members": {},  # "chat_id": {"user_id": "first_name"}
         "warns": {},
         "welcomes": {},
         "rules": {},
@@ -72,6 +74,17 @@ def save_data(d):
 
 data = load_data()
 
+def track_group_member(chat_id, user):
+    if not user or getattr(user, "is_bot", False):
+        return
+    cid = str(chat_id)
+    members = data["group_members"].setdefault(cid, {})
+    uid_str = str(user.id)
+    name = user.first_name or "User"
+    if members.get(uid_str) != name:
+        members[uid_str] = name
+        save_data(data)
+
 def get_group_settings(chat_id):
     cid = str(chat_id)
     cfg = data["settings"].setdefault(cid, {"antiforward": False, "goodbye": False})
@@ -94,6 +107,7 @@ def track_user(user_id):
 def track_group(chat):
     cid = str(chat.id)
     get_group_settings(chat.id)
+    data["group_members"].setdefault(cid, {})
     link = ""
     if getattr(chat, "username", None):
         link = f"https://t.me/{chat.username}"
@@ -240,9 +254,17 @@ def send_custom_welcome(chat_id, member_obj, group_title):
         bot.send_message(chat_id, final_text, reply_markup=markup, disable_web_page_preview=False)
 
 
+def get_pre_start_note():
+    return (
+        "Gpအတွက်အသုံးဝင်သည့် Botမလို /Start နိပ်လိုက်ပါ။ "
+        "အသုံးပြုသည့်တစ်ယောက်ချင်းဆီကိုကျေးဇူးအထူးတင်ပါသည်။ "
+        "ဖိတ်စာများဖိတ်ပေးသည်ကြော်ညာခတစ်သက် လုံးဝမယူပါ။"
+    )
+
 def get_start_caption(user_name):
     safe_name = user_name or "User"
     return (
+        f"{get_pre_start_note()}\n\n"
         f"🛡️ မင်္ဂလာပါ! <b>{safe_name}</b>\n\n"
         "Group ထဲမှာ 18+၊ Link၊ နဲ့ Spam Bot တွေကို ကာကွယ်ပေးပြီး "
         "စာ / ပုံ / Link တွေနဲ့ Welcome ကြိုဆိုပေးမည့် Bot ဖြစ်ပါသည်။ "
@@ -254,13 +276,14 @@ def get_usage_text():
         "📖 <b>Bot အသုံးပြုနည်း</b>\n\n"
         "1️⃣ <b>Add me to Group</b> နှိပ်ပြီး Group ထဲထည့်ကာ <b>Admin</b> ပေးပါ "
         "(Delete messages, Restrict members, Invite via link)။\n"
-        "2️⃣ <code>/setwelcome</code> ဖြင့် စာ / ပုံ / Link / Button များဖြင့် Welcome ပြင်ပါ "
+        "2️⃣ <code>/all [စာသား]</code> — Admin သီးသန့် Member များကို တစ်ပြိုင်တည်း ခေါ်ရန်။\n"
+        "3️⃣ <code>/setwelcome</code> ဖြင့် စာ / ပုံ / Link / Button များဖြင့် Welcome ပြင်ပါ "
         "(<code>{name}</code>, <code>{username}</code>, <code>{group}</code>, <code>{mention}</code> သုံးနိုင်သည်)။\n"
-        "3️⃣ <code>/setrules</code> နဲ့ စည်းကမ်းသတ်မှတ်ပြီး <code>/rules</code> နဲ့ ကြည့်ပါ။\n"
-        "4️⃣ <code>/antiforward on|off</code> နဲ့ <code>/goodbye on|off</code> ချိန်ပါ။\n"
-        "5️⃣ Member Message ကို Reply လုပ်ပြီး <code>/mute [မိနစ်]</code>, <code>/unmute</code>, "
+        "4️⃣ <code>/setrules</code> နဲ့ စည်းကမ်းသတ်မှတ်ပြီး <code>/rules</code> နဲ့ ကြည့်ပါ။\n"
+        "5️⃣ <code>/antiforward on|off</code> နဲ့ <code>/goodbye on|off</code> ချိန်ပါ။\n"
+        "6️⃣ Member Message ကို Reply လုပ်ပြီး <code>/mute [မိနစ်]</code>, <code>/unmute</code>, "
         "<code>/ban</code>, <code>/unwarn</code>, <code>/del</code> သုံးပါ။\n"
-        "6️⃣ Owner အနေဖြင့် 👑 <b>Owner Panel</b> မှ Group စာရင်း (Name + Link) နှင့် "
+        "7️⃣ Owner အနေဖြင့် 👑 <b>Owner Panel</b> မှ Group စာရင်း (Name + Link) နှင့် "
         "Broadcast (စာ / ပုံ / Forward) ပို့နိုင်ပါသည်။"
     )
 
@@ -271,6 +294,7 @@ def get_how_it_works_text():
         "• <b>Link / ကြော်ငြာများ:</b> Link / @username / ကြော်ငြာစကားလုံးများကို ချက်ချင်းဖျက်ပြီး သတိပေးစာ ပြမည်။\n"
         "• <b>Flood:</b> ၅ စက္ကန့်အတွင်း စာ ၅ ကြောင်းဆက်တိုက်ပို့ရင် ၁၀ မိနစ် Mute လုပ်မည်။\n"
         "• <b>အခြား Bot များ:</b> Admin ဖြစ်နေလျှင်ပင် Group ထဲ စာဝင်လာပါက ဖျက်ပေးမည်။\n"
+        "• <b>/all (Admin သီးသန့်):</b> Group ထဲရှိ မှတ်တမ်းဝင် Member များကို Mention ဖြင့် ခေါ်ပေးမည်။\n"
         "• <b>Welcome & Log:</b> ဝင်လာသူ၏ Profile ပုံ၊ နာမည်နှင့် Username ပါ ကြိုဆိုပေးပြီး "
         "ဖြစ်စဉ်များကို Owner ထံ Log ပို့ပေးမည်။"
     )
@@ -324,7 +348,69 @@ def cmd_start(message):
         send_start_menu(message.chat.id, message.from_user.id, message.from_user.first_name)
     else:
         track_group(message.chat)
-        bot.reply_to(message, "✅ Bot အလုပ်လုပ်နေပါပြီ။ Group ထဲတွင် <b>Admin</b> ပေးထားပါ။")
+        track_group_member(message.chat.id, message.from_user)
+        bot.reply_to(
+            message,
+            f"{get_pre_start_note()}\n\n✅ Bot အလုပ်လုပ်နေပါပြီ။ Group ထဲတွင် <b>Admin</b> ပေးထားပါ။"
+        )
+
+
+# --- /all (Admin သီးသန့် လူခေါ်ခြင်း) ---
+@bot.message_handler(commands=["all"])
+def cmd_all(message):
+    if message.chat.type not in ("group", "supergroup"):
+        bot.reply_to(message, "Group ထဲမှာသာ သုံးလို့ရပါတယ်။")
+        return
+
+    track_group(message.chat)
+    track_group_member(message.chat.id, message.from_user)
+
+    if not is_admin(message.chat.id, message.from_user.id):
+        bot.reply_to(message, "⛔ <code>/all</code> ကို <b>Admin</b> များသာ သုံးလို့ရပါသည်။")
+        return
+
+    cid = str(message.chat.id)
+    now = time.time()
+    last_ts = all_call_cooldown.get(cid, 0)
+    if now - last_ts < 15:
+        rem = int(15 - (now - last_ts))
+        bot.reply_to(message, f"⏳ <code>/all</code> ကို <b>{rem} စက္ကန့်</b> ကြာမှ ထပ်ခေါ်နိုင်ပါမည်။")
+        return
+    all_call_cooldown[cid] = now
+
+    parts = message.text.split(maxsplit=1)
+    custom_note = parts[1].strip() if len(parts) > 1 else ""
+
+    members_map = data.get("group_members", {}).get(cid, {})
+    mentions = []
+    for uid_str, m_name in members_map.items():
+        try:
+            uid_int = int(uid_str)
+            safe_m = (m_name or "User").replace("<", "").replace(">", "")
+            mentions.append(f'<a href="tg://user?id={uid_int}">{safe_m}</a>')
+        except Exception:
+            continue
+
+    if not mentions:
+        bot.reply_to(
+            message,
+            "ℹ️ ခေါ်ရန် Member စာရင်း မရှိသေးပါ။ Group ထဲတွင် စာပို့သူများ ရှိလာသည်နှင့် "
+            "<code>/all</code> ဖြင့် ခေါ်နိုင်ပါမည်။"
+        )
+        return
+
+    header = f"📣 <b>{custom_note}</b>\n\n" if custom_note else "📣 <b>Admin မှ အားလုံးကို ခေါ်နေပါသည် —</b>\n\n"
+    batch_size = 15
+
+    for idx in range(0, len(mentions), batch_size):
+        chunk = mentions[idx:idx + batch_size]
+        prefix = header if idx == 0 else "📣 <b>ဆက်လက်ခေါ်ယူခြင်း —</b>\n\n"
+        try:
+            bot.send_message(message.chat.id, prefix + " · ".join(chunk))
+        except Exception:
+            break
+        if idx + batch_size < len(mentions):
+            time.sleep(0.8)
 
 
 # --- Welcome / Rules / Toggles / Admin Commands ---
@@ -506,10 +592,12 @@ def on_new_members(message):
         if m.is_bot and m.id == bot.get_me().id:
             bot.send_message(
                 message.chat.id,
+                f"{get_pre_start_note()}\n\n"
                 "🛡️ Group ထဲ ထည့်ပေးတဲ့အတွက် ကျေးဇူးတင်ပါတယ်!\n"
                 "<b>Admin (Delete messages, Restrict members, Invite via link)</b> ပေးထားပါ။"
             )
             continue
+        track_group_member(message.chat.id, m)
         send_custom_welcome(message.chat.id, m, message.chat.title)
 
 @bot.message_handler(content_types=["left_chat_member"])
@@ -517,6 +605,9 @@ def on_left_member(message):
     track_group(message.chat)
     cfg = get_group_settings(message.chat.id)
     left = message.left_chat_member
+    if left and not left.is_bot:
+        data.get("group_members", {}).get(str(message.chat.id), {}).pop(str(left.id), None)
+        save_data(data)
     if cfg.get("goodbye") and left and not left.is_bot:
         uname = f" (@{left.username})" if getattr(left, "username", None) else ""
         bot.send_message(
@@ -618,6 +709,7 @@ def do_broadcast(message):
 )
 def on_group_msg(message):
     track_group(message.chat)
+    track_group_member(message.chat.id, message.from_user)
     cfg = get_group_settings(message.chat.id)
 
     # 1. အခြား Bot မှ ပို့သော စာကို ဖျက်မည် (Admin ဖြစ်နေလည်း ဖျက်မည်)
