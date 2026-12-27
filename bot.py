@@ -49,7 +49,7 @@ def load_data():
         "warns": {},
         "welcomes": {},
         "rules": {},
-        "settings": {}  # "chat_id": {"antiforward": bool, "goodbye": bool}
+        "settings": {}
     }
     if os.path.exists(DATA_FILE):
         try:
@@ -238,7 +238,7 @@ def get_how_it_works_text():
     )
 
 
-# --- Start Menu ---
+# --- Start Menu (ခလုပ်များဖြင့်သာ ဖော်ပြခြင်း) ---
 def build_start_markup(user_id):
     bot_username = bot.get_me().username
     kb = types.InlineKeyboardMarkup(row_width=1)
@@ -260,11 +260,7 @@ def cmd_start(message):
         track_user(message.from_user.id)
         txt = (
             "🛡️ <b>မင်္ဂလာပါ!</b>\n\n"
-            "Group ထဲမှာ 18+၊ Link၊ ကြော်ငြာ၊ Flood နဲ့ Spam Bot တွေကို ကာကွယ်ပေးပြီး "
-            "စာ / ပုံ / Link တွေနဲ့ Welcome ကြိုဆိုပေးမည့် Bot ဖြစ်ပါသည်။\n\n"
-            + get_usage_text()
-            + "\n\n"
-            + get_how_it_works_text()
+            "အောက်ပါ ခလုပ်များကို နှိပ်၍ အသုံးပြုနိုင်ပါသည် —"
         )
         bot.send_message(message.chat.id, txt, reply_markup=build_start_markup(message.from_user.id))
     else:
@@ -477,8 +473,7 @@ def on_callback(call):
     if call.data == "menu_back":
         txt = (
             "🛡️ <b>မင်္ဂလာပါ!</b>\n\n"
-            "Group ထဲမှာ 18+၊ Link၊ ကြော်ငြာ၊ Flood နဲ့ Spam Bot တွေကို ကာကွယ်ပေးပြီး "
-            "စာ / ပုံ / Link တွေနဲ့ Welcome ကြိုဆိုပေးမည့် Bot ဖြစ်ပါသည်။"
+            "အောက်ပါ ခလုပ်များကို နှိပ်၍ အသုံးပြုနိုင်ပါသည် —"
         )
         bot.edit_message_text(
             txt,
