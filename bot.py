@@ -11,7 +11,7 @@ from telebot import types
 BOT_TOKEN = "9236036251:AAFUlZgn3-KPXzD8K2B1MtcmcB8aaGtvt8M"
 OWNER_ID = 6796826787
 DATA_FILE = "bot_data.json"
-START_IMAGE_FILE = "start_logo.jpg"
+START_IMAGE_FILE = "start_logo.jpeg"  # GitHub Repo ထဲရှိ ပုံဖိုင်နာမည်နှင့် တစ်ထပ်တည်းထားပါ
 # ==========================================
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
@@ -189,7 +189,7 @@ def send_custom_welcome(chat_id, member_obj, group_title):
     cid = str(chat_id)
     cfg = data["welcomes"].get(cid)
 
-    member_name = (getattr(member_obj, "first_name", None) or "User")
+    member_name = getattr(member_obj, "first_name", None) or "User"
     raw_username = getattr(member_obj, "username", None)
     username_display = f"@{raw_username}" if raw_username else member_name
     user_id = getattr(member_obj, "id", 0)
@@ -226,7 +226,6 @@ def send_custom_welcome(chat_id, member_obj, group_title):
         markup = types.InlineKeyboardMarkup()
         markup.add(types.InlineKeyboardButton(btn_text, url=final_url))
 
-    # ဝင်လာသူ၏ Profile ပုံကို ဦးစားပေးယူမည်၊ မရှိလျှင် /setwelcome ဖြင့် သတ်မှတ်ထားသော ပုံကို ယူမည်
     profile_photo_id = get_user_profile_photo_id(user_id) if user_id else None
     photo_to_send = profile_photo_id or custom_photo_id
 
