@@ -11,7 +11,7 @@ from telebot import types
 BOT_TOKEN = "9236036251:AAFUlZgn3-KPXzD8K2B1MtcmcB8aaGtvt8M"
 OWNER_ID = 6796826787
 DATA_FILE = "bot_data.json"
-START_IMAGE_FILE = "start_logo.jpg"  # စစ်သားကြီး BOT ပုံကို ဒီဖိုင်နာမည်နဲ့ bot.py ဘေးမှာ ထည့်ထားပါ
+START_IMAGE_FILE = "start_logo.jpg"
 # ==========================================
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
@@ -176,35 +176,63 @@ def parse_welcome_raw(raw_text):
     btn_url = parts[2] if len(parts) >= 3 and parts[2] else None
     return text, btn_text, btn_url
 
-def send_custom_welcome(chat_id, member_name, group_title):
+def get_user_profile_photo_id(user_id):
+    try:
+        photos = bot.get_user_profile_photos(user_id, limit=1)
+        if photos and photos.total_count > 0 and photos.photos:
+            return photos.photos[0][-1].file_id
+    except Exception:
+        pass
+    return None
+
+def send_custom_welcome(chat_id, member_obj, group_title):
     cid = str(chat_id)
     cfg = data["welcomes"].get(cid)
 
+    member_name = (getattr(member_obj, "first_name", None) or "User")
+    raw_username = getattr(member_obj, "username", None)
+    username_display = f"@{raw_username}" if raw_username else member_name
+    user_id = getattr(member_obj, "id", 0)
+    mention = f'<a href="tg://user?id={user_id}">{member_name}</a>' if user_id else member_name
+
     if isinstance(cfg, dict):
         raw_text = cfg.get("text", "")
-        photo_id = cfg.get("photo")
+        custom_photo_id = cfg.get("photo")
     elif isinstance(cfg, str):
         raw_text = cfg
-        photo_id = None
+        custom_photo_id = None
     else:
         raw_text = (
-            "👋 မင်္ဂလာပါ <b>{name}</b>! <b>{group}</b> မှ နွေးထွေးစွာ ကြိုဆိုပါတယ်။\n"
+            "👋 မင်္ဂလာပါ {mention}!\n"
+            "• နာမည်: <b>{name}</b>\n"
+            "• Username: <b>{username}</b>\n"
+            "• Group: <b>{group}</b>\n\n"
             "📌 Link များ၊ ကြော်ငြာများနှင့် 18+ စာများ မပို့ရပါ။"
         )
-        photo_id = None
+        custom_photo_id = None
 
     text_tpl, btn_text, btn_url = parse_welcome_raw(raw_text)
-    final_text = text_tpl.replace("{name}", member_name or "User").replace("{group}", group_title or "Group")
+    final_text = (
+        text_tpl
+        .replace("{mention}", mention)
+        .replace("{name}", member_name)
+        .replace("{username}", username_display)
+        .replace("{group}", group_title or "Group")
+    )
 
     markup = None
     if btn_text and btn_url and (btn_url.startswith("http://") or btn_url.startswith("https://")):
-        final_url = btn_url.replace("{name}", member_name or "User")
+        final_url = btn_url.replace("{name}", member_name).replace("{username}", raw_username or member_name)
         markup = types.InlineKeyboardMarkup()
         markup.add(types.InlineKeyboardButton(btn_text, url=final_url))
 
-    if photo_id:
+    # ဝင်လာသူ၏ Profile ပုံကို ဦးစားပေးယူမည်၊ မရှိလျှင် /setwelcome ဖြင့် သတ်မှတ်ထားသော ပုံကို ယူမည်
+    profile_photo_id = get_user_profile_photo_id(user_id) if user_id else None
+    photo_to_send = profile_photo_id or custom_photo_id
+
+    if photo_to_send:
         try:
-            bot.send_photo(chat_id, photo_id, caption=final_text or None, reply_markup=markup)
+            bot.send_photo(chat_id, photo_to_send, caption=final_text or None, reply_markup=markup)
             return
         except Exception:
             pass
@@ -227,7 +255,8 @@ def get_usage_text():
         "📖 <b>Bot အသုံးပြုနည်း</b>\n\n"
         "1️⃣ <b>Add me to Group</b> နှိပ်ပြီး Group ထဲထည့်ကာ <b>Admin</b> ပေးပါ "
         "(Delete messages, Restrict members, Invite via link)။\n"
-        "2️⃣ <code>/setwelcome</code> ဖြင့် စာ / ပုံ / Link / Button များဖြင့် Welcome ပြင်ပါ။\n"
+        "2️⃣ <code>/setwelcome</code> ဖြင့် စာ / ပုံ / Link / Button များဖြင့် Welcome ပြင်ပါ "
+        "(<code>{name}</code>, <code>{username}</code>, <code>{group}</code>, <code>{mention}</code> သုံးနိုင်သည်)။\n"
         "3️⃣ <code>/setrules</code> နဲ့ စည်းကမ်းသတ်မှတ်ပြီး <code>/rules</code> နဲ့ ကြည့်ပါ။\n"
         "4️⃣ <code>/antiforward on|off</code> နဲ့ <code>/goodbye on|off</code> ချိန်ပါ။\n"
         "5️⃣ Member Message ကို Reply လုပ်ပြီး <code>/mute [မိနစ်]</code>, <code>/unmute</code>, "
@@ -243,7 +272,7 @@ def get_how_it_works_text():
         "• <b>Link / ကြော်ငြာများ:</b> Link / @username / ကြော်ငြာစကားလုံးများကို ချက်ချင်းဖျက်ပြီး သတိပေးစာ ပြမည်။\n"
         "• <b>Flood:</b> ၅ စက္ကန့်အတွင်း စာ ၅ ကြောင်းဆက်တိုက်ပို့ရင် ၁၀ မိနစ် Mute လုပ်မည်။\n"
         "• <b>အခြား Bot များ:</b> Admin ဖြစ်နေလျှင်ပင် Group ထဲ စာဝင်လာပါက ဖျက်ပေးမည်။\n"
-        "• <b>Forward & Log:</b> <code>/antiforward on</code> ဖွင့်ထားရင် Forward စာများကို ဖျက်ပြီး "
+        "• <b>Welcome & Log:</b> ဝင်လာသူ၏ Profile ပုံ၊ နာမည်နှင့် Username ပါ ကြိုဆိုပေးပြီး "
         "ဖြစ်စဉ်များကို Owner ထံ Log ပို့ပေးမည်။"
     )
 
@@ -320,7 +349,7 @@ def cmd_setwelcome(message):
         bot.reply_to(
             message,
             "<b>Welcome စိတ်ကြိုက်ပြင်နည်း:</b>\n"
-            "• စာ + Link: <code>/setwelcome မင်္ဂလာပါ {name}! &lt;a href=\"https://t.me/abc\"&gt;Link&lt;/a&gt;</code>\n"
+            "• စာ + Link: <code>/setwelcome မင်္ဂလာပါ {name} ({username})! &lt;a href=\"https://t.me/abc\"&gt;Link&lt;/a&gt;</code>\n"
             "• Button ပါထည့်ရန်: <code>/setwelcome ကြိုဆိုပါတယ် {name} | ဝင်ရန် | https://t.me/abc</code>\n"
             "• ပုံပါထည့်ရန်: ပုံတစ်ပုံကို Reply လုပ်ပြီး <code>/setwelcome ကြိုဆိုပါတယ် {name}</code> ရိုက်ပါ။"
         )
@@ -482,7 +511,7 @@ def on_new_members(message):
                 "<b>Admin (Delete messages, Restrict members, Invite via link)</b> ပေးထားပါ။"
             )
             continue
-        send_custom_welcome(message.chat.id, m.first_name, message.chat.title)
+        send_custom_welcome(message.chat.id, m, message.chat.title)
 
 @bot.message_handler(content_types=["left_chat_member"])
 def on_left_member(message):
@@ -490,9 +519,10 @@ def on_left_member(message):
     cfg = get_group_settings(message.chat.id)
     left = message.left_chat_member
     if cfg.get("goodbye") and left and not left.is_bot:
+        uname = f" (@{left.username})" if getattr(left, "username", None) else ""
         bot.send_message(
             message.chat.id,
-            f"👋 <b>{left.first_name}</b> Group ထဲမှ ထွက်သွားပါပြီ။"
+            f"👋 <b>{left.first_name}</b>{uname} Group ထဲမှ ထွက်သွားပါပြီ။"
         )
 
 
