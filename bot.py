@@ -21,6 +21,7 @@ BAD_WORDS_18 = [
 ]
 
 broadcast_state = {}
+flood_tracker = {}  # "chat_id:user_id": [timestamps]
 
 # --- Flask Keep-Alive for Render Web Service ---
 app = Flask(__name__)
@@ -36,18 +37,24 @@ def run_flask():
 
 # --- JSON Storage ---
 def load_data():
+    default = {
+        "users": [],
+        "groups": {},
+        "warns": {},
+        "welcomes": {},
+        "rules": {},
+        "settings": {}  # "chat_id": {"antiforward": bool, "goodbye": bool}
+    }
     if os.path.exists(DATA_FILE):
         try:
             with open(DATA_FILE, "r", encoding="utf-8") as f:
                 d = json.load(f)
-                d.setdefault("users", [])
-                d.setdefault("groups", {})
-                d.setdefault("warns", {})
-                d.setdefault("welcomes", {})
+                for k, v in default.items():
+                    d.setdefault(k, v)
                 return d
         except Exception:
             pass
-    return {"users": [], "groups": {}, "warns": {}, "welcomes": {}}
+    return default
 
 def save_data(d):
     try:
@@ -58,6 +65,20 @@ def save_data(d):
 
 data = load_data()
 
+def get_group_settings(chat_id):
+    cid = str(chat_id)
+    cfg = data["settings"].setdefault(cid, {"antiforward": False, "goodbye": False})
+    cfg.setdefault("antiforward", False)
+    cfg.setdefault("goodbye", False)
+    save_data(data)
+    return cfg
+
+def notify_owner(text):
+    try:
+        bot.send_message(OWNER_ID, f"🔔 <b>Owner Log</b>\n{text}", disable_web_page_preview=True)
+    except Exception:
+        pass
+
 def track_user(user_id):
     if user_id not in data["users"]:
         data["users"].append(user_id)
@@ -65,6 +86,7 @@ def track_user(user_id):
 
 def track_group(chat):
     cid = str(chat.id)
+    get_group_settings(chat.id)
     link = ""
     if getattr(chat, "username", None):
         link = f"https://t.me/{chat.username}"
@@ -99,6 +121,40 @@ def contains_18_plus(text):
         return False
     low = text.lower()
     return any(w in low for w in BAD_WORDS_18)
+
+def is_forwarded(message):
+    return bool(
+        getattr(message, "forward_from", None)
+        or getattr(message, "forward_from_chat", None)
+        or getattr(message, "forward_sender_name", None)
+        or getattr(message, "forward_origin", None)
+    )
+
+def mute_user(chat_id, user_id, seconds):
+    until = int(time.time()) + seconds
+    bot.restrict_chat_member(
+        chat_id,
+        user_id,
+        until_date=until,
+        permissions=types.ChatPermissions(can_send_messages=False)
+    )
+
+def unmute_user(chat_id, user_id):
+    bot.restrict_chat_member(
+        chat_id,
+        user_id,
+        until_date=0,
+        permissions=types.ChatPermissions(
+            can_send_messages=True,
+            can_send_media_messages=True,
+            can_send_polls=True,
+            can_send_other_messages=True,
+            can_add_web_page_previews=True,
+            can_change_info=False,
+            can_invite_users=True,
+            can_pin_messages=False
+        )
+    )
 
 def parse_welcome_raw(raw_text):
     parts = [p.strip() for p in (raw_text or "").split("|")]
@@ -166,7 +222,7 @@ def cmd_start(message):
         track_user(message.from_user.id)
         txt = (
             "🛡️ <b>မင်္ဂလာပါ!</b>\n\n"
-            "Group ထဲမှာ 18+၊ Link နဲ့ Spam Bot တွေကို ကာကွယ်ပေးပြီး "
+            "Group ထဲမှာ 18+၊ Link၊ Flood နဲ့ Spam Bot တွေကို ကာကွယ်ပေးပြီး "
             "စာ / ပုံ / Link တွေနဲ့ Welcome ကြိုဆိုပေးမည့် Bot ဖြစ်ပါသည်။"
         )
         bot.send_message(message.chat.id, txt, reply_markup=build_start_markup(message.from_user.id))
@@ -175,7 +231,7 @@ def cmd_start(message):
         bot.reply_to(message, "✅ Bot အလုပ်လုပ်နေပါပြီ။ Group ထဲတွင် <b>Admin</b> ပေးထားပါ။")
 
 
-# --- Set Welcome (စာ / ပုံ / Link) ---
+# --- Welcome / Rules / Toggles / Admin Commands ---
 @bot.message_handler(commands=["setwelcome"])
 def cmd_setwelcome(message):
     if message.chat.type not in ("group", "supergroup"):
@@ -202,12 +258,68 @@ def cmd_setwelcome(message):
         )
         return
 
-    data["welcomes"][str(message.chat.id)] = {
-        "text": raw_text,
-        "photo": photo_id
-    }
+    data["welcomes"][str(message.chat.id)] = {"text": raw_text, "photo": photo_id}
     save_data(data)
     bot.reply_to(message, "✅ Welcome (စာ / ပုံ / Link) ကို သိမ်းဆည်းပြီးပါပြီ။")
+
+
+@bot.message_handler(commands=["setrules"])
+def cmd_setrules(message):
+    if message.chat.type not in ("group", "supergroup"):
+        return
+    if not is_admin(message.chat.id, message.from_user.id):
+        bot.reply_to(message, "⚠️ Admin များသာ Rules သတ်မှတ်နိုင်ပါသည်။")
+        return
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        bot.reply_to(message, "သုံးပုံ: <code>/setrules 1. Link မချရ\n2. 18+ မတင်ရ</code>")
+        return
+    data["rules"][str(message.chat.id)] = parts[1].strip()
+    save_data(data)
+    bot.reply_to(message, "✅ Group စည်းကမ်းများကို သိမ်းဆည်းလိုက်ပါပြီ။")
+
+
+@bot.message_handler(commands=["rules"])
+def cmd_rules(message):
+    if message.chat.type not in ("group", "supergroup"):
+        return
+    rules_txt = data["rules"].get(str(message.chat.id))
+    if not rules_txt:
+        bot.reply_to(message, "📌 ဒီ Group အတွက် စည်းကမ်း သတ်မှတ်ထားခြင်း မရှိသေးပါ။")
+        return
+    bot.reply_to(message, f"📜 <b>{message.chat.title} စည်းကမ်းများ</b>\n\n{rules_txt}")
+
+
+@bot.message_handler(commands=["antiforward"])
+def cmd_antiforward(message):
+    if message.chat.type not in ("group", "supergroup"):
+        return
+    if not is_admin(message.chat.id, message.from_user.id):
+        bot.reply_to(message, "⚠️ Admin များသာ ချိန်ညှိနိုင်ပါသည်။")
+        return
+    cfg = get_group_settings(message.chat.id)
+    parts = message.text.lower().split()
+    if len(parts) >= 2 and parts[1] in ("on", "off"):
+        cfg["antiforward"] = (parts[1] == "on")
+        save_data(data)
+    status = "ON (ဖျက်မည်)" if cfg["antiforward"] else "OFF (ခွင့်ပြုမည်)"
+    bot.reply_to(message, f"↪️ Anti-Forward အခြေအနေ: <b>{status}</b>\n(ပြောင်းရန်: <code>/antiforward on</code> သို့မဟုတ် <code>/antiforward off</code>)")
+
+
+@bot.message_handler(commands=["goodbye"])
+def cmd_goodbye(message):
+    if message.chat.type not in ("group", "supergroup"):
+        return
+    if not is_admin(message.chat.id, message.from_user.id):
+        bot.reply_to(message, "⚠️ Admin များသာ ချိန်ညှိနိုင်ပါသည်။")
+        return
+    cfg = get_group_settings(message.chat.id)
+    parts = message.text.lower().split()
+    if len(parts) >= 2 and parts[1] in ("on", "off"):
+        cfg["goodbye"] = (parts[1] == "on")
+        save_data(data)
+    status = "ON" if cfg["goodbye"] else "OFF"
+    bot.reply_to(message, f"👋 Goodbye Message အခြေအနေ: <b>{status}</b>\n(ပြောင်းရန်: <code>/goodbye on</code> သို့မဟုတ် <code>/goodbye off</code>)")
 
 
 @bot.message_handler(commands=["unwarn"])
@@ -223,7 +335,74 @@ def cmd_unwarn(message):
     bot.reply_to(message.reply_to_message, f"✅ <b>{target.first_name}</b> ၏ Warn ကို ရှင်းလင်းလိုက်ပါပြီ။")
 
 
-# --- New Member Welcome ---
+@bot.message_handler(commands=["mute"])
+def cmd_mute(message):
+    if message.chat.type not in ("group", "supergroup"):
+        return
+    if not is_admin(message.chat.id, message.from_user.id):
+        bot.reply_to(message, "⚠️ Admin များသာ သုံးလို့ရပါသည်။")
+        return
+    if not message.reply_to_message:
+        bot.reply_to(message, "Mute လုပ်လိုသော Member ၏ Message ကို Reply လုပ်ပြီး <code>/mute</code> (သို့) <code>/mute 30</code> ရိုက်ပါ။")
+        return
+    target = message.reply_to_message.from_user
+    if is_admin(message.chat.id, target.id):
+        bot.reply_to(message, "❌ Admin ကို Mute လုပ်လို့ မရပါ။")
+        return
+    parts = message.text.split()
+    mins = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 60
+    try:
+        mute_user(message.chat.id, target.id, mins * 60)
+        bot.reply_to(message.reply_to_message, f"🔇 <b>{target.first_name}</b> ကို <b>{mins} မိနစ်</b> Mute လုပ်လိုက်ပါပြီ။")
+    except Exception as e:
+        bot.reply_to(message, f"⚠️ Mute မရပါ: {e}")
+
+
+@bot.message_handler(commands=["unmute"])
+def cmd_unmute(message):
+    if message.chat.type not in ("group", "supergroup"):
+        return
+    if not is_admin(message.chat.id, message.from_user.id) or not message.reply_to_message:
+        return
+    target = message.reply_to_message.from_user
+    try:
+        unmute_user(message.chat.id, target.id)
+        bot.reply_to(message.reply_to_message, f"🔊 <b>{target.first_name}</b> ၏ Mute ကို ဖြည်လိုက်ပါပြီ။")
+    except Exception as e:
+        bot.reply_to(message, f"⚠️ Unmute မရပါ: {e}")
+
+
+@bot.message_handler(commands=["ban"])
+def cmd_ban(message):
+    if message.chat.type not in ("group", "supergroup"):
+        return
+    if not is_admin(message.chat.id, message.from_user.id) or not message.reply_to_message:
+        return
+    target = message.reply_to_message.from_user
+    if is_admin(message.chat.id, target.id):
+        bot.reply_to(message, "❌ Admin ကို Ban လုပ်လို့ မရပါ။")
+        return
+    try:
+        bot.ban_chat_member(message.chat.id, target.id)
+        bot.reply_to(message.reply_to_message, f"🔨 <b>{target.first_name}</b> ကို Group မှ Ban လိုက်ပါပြီ။")
+    except Exception as e:
+        bot.reply_to(message, f"⚠️ Ban မရပါ: {e}")
+
+
+@bot.message_handler(commands=["del"])
+def cmd_del(message):
+    if message.chat.type not in ("group", "supergroup"):
+        return
+    if not is_admin(message.chat.id, message.from_user.id) or not message.reply_to_message:
+        return
+    try:
+        bot.delete_message(message.chat.id, message.reply_to_message.message_id)
+        bot.delete_message(message.chat.id, message.message_id)
+    except Exception:
+        pass
+
+
+# --- New & Left Members ---
 @bot.message_handler(content_types=["new_chat_members"])
 def on_new_members(message):
     track_group(message.chat)
@@ -236,6 +415,17 @@ def on_new_members(message):
             )
             continue
         send_custom_welcome(message.chat.id, m.first_name, message.chat.title)
+
+@bot.message_handler(content_types=["left_chat_member"])
+def on_left_member(message):
+    track_group(message.chat)
+    cfg = get_group_settings(message.chat.id)
+    left = message.left_chat_member
+    if cfg.get("goodbye") and left and not left.is_bot:
+        bot.send_message(
+            message.chat.id,
+            f"👋 <b>{left.first_name}</b> Group ထဲမှ ထွက်သွားပါပြီ။"
+        )
 
 
 # --- Callbacks ---
@@ -254,10 +444,11 @@ def on_callback(call):
     if call.data == "menu_usage":
         txt = (
             "📖 <b>Bot အသုံးပြုနည်း</b>\n\n"
-            "1️⃣ <b>Add me to Group</b> နှိပ်ပြီး Group ထဲထည့်ပါ။\n"
-            "2️⃣ Bot ကို <b>Admin</b> ပေးပါ။\n"
-            "3️⃣ <code>/setwelcome</code> ဖြင့် စာ / ပုံ / Link များဖြင့် Welcome စိတ်ကြိုက်ပြင်ပါ။\n"
-            "4️⃣ Member ၏ Warn ဖျက်ရန် Reply လုပ်ပြီး <code>/unwarn</code> ရိုက်ပါ။"
+            "1️⃣ <b>Add me to Group</b> နှိပ်ပြီး Group ထဲထည့်ပြီး <b>Admin</b> ပေးပါ။\n"
+            "2️⃣ <code>/setwelcome</code> ဖြင့် စာ / ပုံ / Link များဖြင့် Welcome ပြင်ပါ။\n"
+            "3️⃣ <code>/setrules</code> နဲ့ စည်းကမ်းသတ်မှတ်ပြီး <code>/rules</code> နဲ့ ကြည့်ပါ။\n"
+            "4️⃣ <code>/antiforward on|off</code> နဲ့ <code>/goodbye on|off</code> ချိန်ပါ။\n"
+            "5️⃣ Reply လုပ်ပြီး <code>/mute</code>, <code>/unmute</code>, <code>/ban</code>, <code>/unwarn</code>, <code>/del</code> သုံးပါ။"
         )
         kb = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🔙 နောက်သို့", callback_data="menu_back"))
         bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb)
@@ -268,8 +459,9 @@ def on_callback(call):
             "⚙️ <b>Bot အလုပ်လုပ်ပုံ</b>\n\n"
             "• <b>18+ စာများ:</b> ဖျက်ပြီး ၃ ကြိမ် သတိပေးမည်၊ ၃ ကြိမ်ပြည့်ရင် ၁ နာရီ Mute လုပ်မည်။\n"
             "• <b>Link များ:</b> ဖျက်ပြီး သတိပေးစာ ပြပေးမည်။\n"
+            "• <b>Flood:</b> ၅ စက္ကန့်အတွင်း စာ ၅ ကြောင်းဆက်တိုက်ပို့ရင် ၁၀ မိနစ် Mute လုပ်မည်။\n"
             "• <b>အခြား Bot များ:</b> Group ထဲ အခြား Bot မှ စာဝင်လာပါက ဖျက်ပေးမည်။\n"
-            "• <b>Welcome:</b> စာ / ပုံ / Link / Button များဖြင့် ကြိုဆိုပေးမည်။"
+            "• <b>Forward:</b> <code>/antiforward on</code> ဖွင့်ထားရင် Forward စာများကို ဖျက်ပေးမည်။"
         )
         kb = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("🔙 နောက်သို့", callback_data="menu_back"))
         bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb)
@@ -323,7 +515,7 @@ def on_callback(call):
 def do_broadcast(message):
     broadcast_state.pop(message.from_user.id, None)
     targets = list(dict.fromkeys(list(data["users"]) + [int(g) for g in data["groups"].keys()]))
-    is_fwd = bool(message.forward_from or message.forward_from_chat or message.forward_sender_name)
+    is_fwd = is_forwarded(message)
     ok, fail = 0, 0
 
     for tid in targets:
@@ -343,12 +535,13 @@ def do_broadcast(message):
 # --- Group Guard ---
 @bot.message_handler(
     func=lambda m: m.chat.type in ("group", "supergroup"),
-    content_types=["text", "caption", "photo", "video", "document", "sticker"]
+    content_types=["text", "caption", "photo", "video", "document", "audio", "voice", "sticker"]
 )
 def on_group_msg(message):
     track_group(message.chat)
+    cfg = get_group_settings(message.chat.id)
 
-    # အခြား Bot မှ ပို့သော စာကို ဖျက်မည်
+    # 1. အခြား Bot မှ ပို့သော စာကို ဖျက်မည်
     if message.from_user.is_bot and message.from_user.id != bot.get_me().id:
         try:
             bot.delete_message(message.chat.id, message.message_id)
@@ -361,16 +554,28 @@ def on_group_msg(message):
 
     text = message.text or message.caption or ""
     name = message.from_user.first_name or "User"
-    mention = f'<a href="tg://user?id={message.from_user.id}">{name}</a>'
+    uid = message.from_user.id
+    mention = f'<a href="tg://user?id={uid}">{name}</a>'
+    group_name = message.chat.title or "Group"
 
-    # 18+ စာ -> ဖျက်၊ 3 ကြိမ် သတိပေးစာပြ၊ 3 ကြိမ်ပြည့်ရင် 1 နာရီ Mute
+    # 2. Anti-Forward (ဖွင့်ထားလျှင်)
+    if cfg.get("antiforward") and is_forwarded(message):
+        try:
+            bot.delete_message(message.chat.id, message.message_id)
+            bot.send_message(message.chat.id, f"↪️⚠️ {mention} — ဒီ Group မှာ Forward စာ ပို့ခွင့်မရှိပါ။ စာကို ဖျက်လိုက်ပါပြီ။")
+            notify_owner(f"Forward ဖျက်: {mention} (<code>{uid}</code>) in <b>{group_name}</b>")
+        except Exception:
+            pass
+        return
+
+    # 3. 18+ စာ -> ဖျက်၊ 3 ကြိမ် သတိပေးစာပြ၊ 3 ကြိမ်ပြည့်ရင် 1 နာရီ Mute
     if contains_18_plus(text):
         try:
             bot.delete_message(message.chat.id, message.message_id)
         except Exception:
             pass
 
-        key = f"{message.chat.id}:{message.from_user.id}"
+        key = f"{message.chat.id}:{uid}"
         count = data["warns"].get(key, 0) + 1
         data["warns"][key] = count
         save_data(data)
@@ -378,30 +583,25 @@ def on_group_msg(message):
         if count >= 3:
             data["warns"][key] = 0
             save_data(data)
-            until = int(time.time()) + 3600
             try:
-                bot.restrict_chat_member(
-                    message.chat.id, message.from_user.id, until_date=until,
-                    permissions=types.ChatPermissions(can_send_messages=False)
-                )
+                mute_user(message.chat.id, uid, 3600)
                 bot.send_message(
                     message.chat.id,
                     f"🔇 {mention} — 18+ / မသင့်တော်သောစာ <b>၃ ကြိမ်</b> ပြည့်သွားသဖြင့် <b>၁ နာရီ Mute</b> ပြုလုပ်လိုက်ပါသည်။"
                 )
+                notify_owner(f"18+ (3/3 -> 1h Mute): {mention} (<code>{uid}</code>) in <b>{group_name}</b>")
             except Exception:
-                bot.send_message(
-                    message.chat.id,
-                    f"⚠️ {mention} — 18+ စာ <b>၃ ကြိမ်</b> ပြည့်ပါပြီ။ (Bot ကို Mute permission ပေးပါ)"
-                )
+                bot.send_message(message.chat.id, f"⚠️ {mention} — 18+ စာ <b>၃ ကြိမ်</b> ပြည့်ပါပြီ။ (Bot ကို Mute permission ပေးပါ)")
         else:
             bot.send_message(
                 message.chat.id,
                 f"⚠️ {mention} — 18+ / မသင့်တော်သောစာ ပို့ခွင့်မရှိပါ။ စာကို ဖျက်လိုက်ပါပြီ။\n"
                 f"📌 သတိပေးချက်: <b>({count}/3)</b> (၃ ကြိမ်ပြည့်ပါက ၁ နာရီ Mute ပါမည်။)"
             )
+            notify_owner(f"18+ ({count}/3): {mention} (<code>{uid}</code>) in <b>{group_name}</b>")
         return
 
-    # Link ချရင် -> စာဖျက် + သတိပေးစာပြ
+    # 4. Link ချရင် -> စာဖျက် + သတိပေးစာပြ
     if contains_link(text):
         try:
             bot.delete_message(message.chat.id, message.message_id)
@@ -413,7 +613,25 @@ def on_group_msg(message):
             f"🚫⚠️ {mention} — Group ထဲတွင် Link / Username ချခွင့်မရှိပါ။ စာကို ဖျက်လိုက်ပါပြီ။\n"
             f"📌 Group စည်းကမ်းကို လိုက်နာပေးပါ။"
         )
+        notify_owner(f"Link ဖျက်: {mention} (<code>{uid}</code>) in <b>{group_name}</b>\nစာ: <code>{text[:120]}</code>")
         return
+
+    # 5. Anti-Flood (၅ စက္ကန့်အတွင်း စာ ၅ ကြောင်း ဆက်တိုက်ပို့ရင် ၁၀ မိနစ် Mute)
+    fkey = f"{message.chat.id}:{uid}"
+    now = time.time()
+    recent = [t for t in flood_tracker.get(fkey, []) if now - t <= 5]
+    recent.append(now)
+    flood_tracker[fkey] = recent
+
+    if len(recent) >= 5:
+        flood_tracker[fkey] = []
+        try:
+            bot.delete_message(message.chat.id, message.message_id)
+            mute_user(message.chat.id, uid, 600)
+            bot.send_message(message.chat.id, f"🌊🔇 {mention} — စာဆက်တိုက် ပို့လွန်းသဖြင့် <b>၁၀ မိနစ် Mute</b> လုပ်လိုက်ပါသည်။")
+            notify_owner(f"Flood (10m Mute): {mention} (<code>{uid}</code>) in <b>{group_name}</b>")
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
